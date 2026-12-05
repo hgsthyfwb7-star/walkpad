@@ -121,9 +121,11 @@
   #toast { position:fixed; left:50%; bottom:max(16px, env(safe-area-inset-bottom)); transform:translateX(-50%); background:var(--red); color:var(--bg); font:700 13px var(--mono); padding:8px 14px; opacity:0; transition:opacity .2s; z-index:20; pointer-events:none; max-width:90vw; text-align:center; }
   #toast.show { opacity:1; }
   #logBtn { position:fixed; right:max(6px, env(safe-area-inset-right)); bottom:max(6px, env(safe-area-inset-bottom)); font:10px var(--mono); color:var(--red-dim); background:none; border:0; z-index:11; }
-  #log { position:fixed; inset:20% 6% auto 6%; max-height:60%; overflow:auto; background:#000; border:1px solid var(--red); font:11px/1.4 var(--mono); color:#f3c3c8; padding:10px; white-space:pre-wrap; word-break:break-all; z-index:30; display:none; user-select:text; -webkit-user-select:text; }
-  #log.show { display:block; }
-</style>
+  #logWrap { position:fixed; inset:15% 6% auto 6%; z-index:30; display:none; }
+  #logWrap.show { display:block; }
+  #protoBtn { width:100%; min-height:44px; font:700 12px var(--mono); background:var(--red); color:var(--bg); border:0; margin-bottom:6px; }
+  #log { max-height:55vh; overflow:auto; background:#000; border:1px solid var(--red); font:11px/1.4 var(--mono); color:#f3c3c8; padding:10px; white-space:pre-wrap; word-break:break-all; user-select:text; -webkit-user-select:text; }
+  </style>
 </head>
 <body>
 
@@ -134,7 +136,7 @@
   <header>
     <div>
       <div class="title">WALKPAD // HUD</div>
-      <div class="sub">&gt;&gt; FTMS_LINK.SYS // MOVE_OR_DIE_ v4</div>
+      <div class="sub">&gt;&gt; FTMS_LINK.SYS // MOVE_OR_DIE_ v5</div>
     </div>
     <div class="link" id="link">LINK: <b>OFFLINE</b></div>
   </header>
@@ -177,7 +179,7 @@
 
 <div id="toast"></div>
 <button id="logBtn">LOG</button>
-<div id="log"></div>
+<div id="logWrap"><button id="protoBtn">PŘEPNOUT PROTOKOL (FTMS / FITSHOW)</button><div id="log"></div></div>
 
 <script>
 // ================= SETTINGS =================
@@ -192,6 +194,7 @@ const SEND_DELAY  = 350;  // wait for more taps before sending to the pad
 // ================= FTMS =================
 const U = h => '0000' + h + '-0000-1000-8000-00805f9b34fb';
 const FTMS = U('1826');
+const FS_SVCS = [U('fff0'), U('ffe0')];
 const CH = { treadmill:U('2acd'), speedRange:U('2ad4'), incRange:U('2ad5'), control:U('2ad9'), status:U('2ada'), feature:U('2acc') };
 
 const $ = id => document.getElementById(id);
@@ -200,7 +203,7 @@ const state = {
   speed:0, incline:0, distance:0,           // from the pad
   tSpeed:0, tIncline:0,                     // targets set by us
   minSpeed:0.5, maxSpeed:MAX_SPEED, maxInc:MAX_INCLINE, minInc:0,
-  incSupported:true, incRangeFound:false, lastUserSpeed:0, lastUserInc:0,
+  incSupported:true, incRangeFound:false, proto:null, fsWrite:null, lastUserSpeed:0, lastUserInc:0,
 };
 
 // ---------- log ----------
@@ -261,7 +264,7 @@ async function connect(all) {
   if (!navigator.bluetooth) { $('connMsg').textContent = 'Prohlížeč neumí Bluetooth – otevři v Bluefy.'; return; }
   $('connMsg').textContent = 'Hledám pás…';
   try {
-    const opts = all ? { acceptAllDevices:true, optionalServices:[FTMS] } : { filters:[{ services:[FTMS] }], optionalServices:[FTMS] };
+    const opts = all ? { acceptAllDevices:true, optionalServices:[FTMS, ...FS_SVCS] } : { filters:[{ services:[FTMS] }], optionalServices:[FTMS, ...FS_SVCS] };
     state.device = await navigator.bluetooth.requestDevice(opts);
     state.device.addEventListener('gattserverdisconnected', onDisconnect);
     $('connMsg').textContent = 'Připojuji…';
@@ -302,13 +305,25 @@ async function connect(all) {
     const st = get(CH.status);
     if (st) { st.addEventListener('characteristicvaluechanged', e => log('Status: ' + hex(e.target.value))); try { await st.startNotifications(); } catch (e) {} }
 
+    // FitShow proprietary channel (fallback for control)
+    for (const su of FS_SVCS) {
+      try {
+        const fs = await server.getPrimaryService(su);
+        const fc = await fs.getCharacteristics();
+        fc.forEach(c => log('FS kanál ' + c.uuid.slice(4,8) + ' [' + ['read','write','writeWithoutResponse','notify','indicate'].filter(k => c.properties[k]).join(',') + ']'));
+        state.fsWrite  = fc.find(c => /^0000(fff2|ffe1)/.test(c.uuid)) || fc.find(c => c.properties.write || c.properties.writeWithoutResponse);
+        const fsNotify = fc.find(c => /^0000(fff1|ffe4)/.test(c.uuid)) || fc.find(c => c.properties.notify);
+        if (fsNotify) { fsNotify.addEventListener('characteristicvaluechanged', ev => log('FS ← ' + hex(ev.target.value))); try { await fsNotify.startNotifications(); } catch (e) {} }
+        if (state.fsWrite) { log('FitShow kanál nalezen (' + su.slice(4,8) + ')'); break; }
+      } catch (e) { /* service not present */ }
+    }
+
     // control
     state.control = get(CH.control);
     if (state.control) {
       state.control.addEventListener('characteristicvaluechanged', onControlResp);
-      await state.control.startNotifications();
-      await ensureControl();
-    } else {
+      try { await state.control.startNotifications(); } catch (e) { log('FTMS indikace: ' + errText(e)); }
+    } else if (!state.fsWrite) {
       toast('Pás nejde ovládat – jen zobrazení');
       ['ctrlSpeed','ctrlIncline'].forEach(id => $(id).classList.add('off'));
     }
@@ -324,7 +339,7 @@ async function connect(all) {
 
 function onDisconnect() {
   log('Odpojeno');
-  state.hasControl = false;
+  state.proto = null;
   $('link').classList.remove('on'); $('link').innerHTML = 'LINK: <b>OFFLINE</b>';
   $('connMsg').textContent = 'Pás se odpojil. Připoj znovu.';
   $('connect').classList.remove('hidden');
@@ -352,39 +367,75 @@ function markNoIncline() { state.incSupported = false; $('ctrlIncline').classLis
 
 // ---------- control point: one command at a time ----------
 let queue = Promise.resolve(), pending = null;
-const RES = { 1:'OK', 2:'nepodporováno', 3:'špatná hodnota', 4:'selhalo', 5:'ovládání nepovoleno' };
+const RES = { 1:'OK', 2:'nepodporováno', 3:'špatná hodnota', 4:'selhalo', 5:'ovládání nepovoleno', '-1':'bez odpovědi', '-2':'chyba zápisu', '-3':'není kanál' };
 function onControlResp(e) {
-  const dv = e.target.value; log('CP ← ' + hex(dv));
+  const dv = e.target.value; log('FTMS ← ' + hex(dv));
   if (dv.getUint8(0) === 0x80 && pending && dv.getUint8(1) === pending.op) {
     clearTimeout(pending.t); const r = dv.getUint8(2); const p = pending; pending = null; p.res(r);
   }
 }
-function sendCmd(bytes) {
+async function rawWrite(ch, bytes) {
+  const buf = new Uint8Array(bytes);
+  if (ch.properties.writeWithoutResponse && ch.writeValueWithoutResponse) return ch.writeValueWithoutResponse(buf);
+  return ch.writeValue(buf);
+}
+function sendFtms(bytes) {
   queue = queue.then(() => new Promise(async res => {
     if (!state.control) return res(-3);
     pending = { op:bytes[0], res };
-    pending.t = setTimeout(() => { pending = null; res(-1); }, 2500);
-    try { log('CP → ' + bytes.map(b => b.toString(16).padStart(2,'0')).join(' ')); await state.control.writeValue(new Uint8Array(bytes)); }
-    catch (err) { clearTimeout(pending && pending.t); pending = null; log('Zápis: ' + errText(err)); res(-2); }
+    pending.t = setTimeout(() => { pending = null; res(-1); }, 1500);
+    try { log('FTMS → ' + bytes.map(b => b.toString(16).padStart(2,'0')).join(' ')); await state.control.writeValue(new Uint8Array(bytes)); }
+    catch (err) { clearTimeout(pending && pending.t); pending = null; log('FTMS zápis: ' + errText(err)); res(-2); }
   }));
   return queue;
 }
-async function ensureControl() {
-  if (state.hasControl) return true;
-  let r = await sendCmd([0x00]);                 // Request Control
-  log('Request Control: ' + (RES[r] || r));
-  if (r !== 1) {                                  // some pads need a Reset first
-    const rr = await sendCmd([0x01]);
-    log('Reset: ' + (RES[rr] || rr));
-    r = await sendCmd([0x00]);
-    log('Request Control #2: ' + (RES[r] || r));
-  }
-  // Many walking pads reject or ignore Request Control but still obey commands → try anyway.
-  state.hasControl = true;
-  if (r !== 1) log('Pokračuji bez povolení – zkouším příkazy přímo');
-  return true;
+// FitShow proprietary protocol: 02 | payload | xor(payload) | 03
+function sendFs(payload) {
+  queue = queue.then(async () => {
+    if (!state.fsWrite) return -3;
+    let x = 0; payload.forEach(b => x ^= b);
+    const pkt = [0x02, ...payload, x, 0x03];
+    try { log('FS → ' + pkt.map(b => b.toString(16).padStart(2,'0')).join(' ')); await rawWrite(state.fsWrite, pkt); await new Promise(r => setTimeout(r, 120)); return 1; }
+    catch (err) { log('FS zápis: ' + errText(err)); return -2; }
+  });
+  return queue;
 }
-function report(r, what) { log(what + ': ' + (RES[r] || r)); if (r !== 1) toast(what + ': ' + (RES[r] || 'bez odpovědi') + ' (kód ' + r + ')'); }
+async function ensureControl() {
+  if (state.proto) return true;
+  if (state.control) {
+    let r = await sendFtms([0x00]);
+    log('FTMS Request Control: ' + (RES[r] || r));
+    if (r === 1) { state.proto = 'ftms'; log('Ovládám přes FTMS'); return true; }
+  }
+  if (state.fsWrite) {
+    state.proto = 'fitshow'; log('Ovládám přes FitShow protokol');
+    await sendFs([0x53, 0x00, 0, 0, 110, 30, 75]);   // user info (some boards want it first)
+    return true;
+  }
+  if (state.control) { state.proto = 'ftms'; log('FTMS bez povolení – zkouším přímo'); return true; }
+  toast('Pás nejde ovládat'); return false;
+}
+function report(r, what) { log(what + ': ' + (RES[r] || r)); if (r !== 1 && state.proto === 'ftms') toast(what + ': ' + (RES[r] || r)); }
+
+// ---------- protocol-independent commands ----------
+async function cmdStart() {
+  if (state.proto === 'fitshow') return sendFs([0x53, 0x01, 0, 0, 0, 0, 0x00, 0x00, 0x00, 0x00]);
+  return sendFtms([0x07]);
+}
+async function cmdStop() {
+  if (state.proto === 'fitshow') return sendFs([0x53, 0x03]);
+  return sendFtms([0x08, 0x01]);
+}
+async function cmdSpeedIncline(speed, inc) {
+  if (state.proto === 'fitshow') return sendFs([0x53, 0x02, Math.round(speed * 10), Math.round(inc)]);
+  const s = Math.round(speed * 100);
+  return sendFtms([0x02, s & 0xff, (s >> 8) & 0xff]);
+}
+async function cmdIncline(inc) {
+  if (state.proto === 'fitshow') return sendFs([0x53, 0x02, Math.round((state.speed || state.tSpeed) * 10), Math.round(inc)]);
+  const raw = Math.round(inc * 10) & 0xffff;
+  return sendFtms([0x03, raw & 0xff, (raw >> 8) & 0xff]);
+}
 
 // ---------- speed ----------
 let speedSend;
@@ -399,10 +450,9 @@ function changeSpeed(dir) {
   speedSend = setTimeout(async () => {
     if (!(await ensureControl())) return;
     const target = state.tSpeed;
-    if (target === 0) { report(await sendCmd([0x08, 0x01]), 'Stop'); return; }
-    if (state.speed < 0.1) report(await sendCmd([0x07]), 'Start');
-    const raw = Math.round(target * 100);
-    report(await sendCmd([0x02, raw & 0xff, (raw >> 8) & 0xff]), 'Rychlost');
+    if (target === 0) { report(await cmdStop(), 'Stop'); return; }
+    if (state.speed < 0.1) { report(await cmdStart(), 'Start'); await new Promise(r => setTimeout(r, 400)); }
+    report(await cmdSpeedIncline(target, state.tIncline), 'Rychlost');
   }, SEND_DELAY);
 }
 
@@ -417,23 +467,30 @@ function changeIncline(dir) {
   clearTimeout(incSend);
   incSend = setTimeout(async () => {
     if (!(await ensureControl())) return;
-    const raw = Math.round(state.tIncline * 10) & 0xffff;
-    report(await sendCmd([0x03, raw & 0xff, (raw >> 8) & 0xff]), 'Sklon');
+    report(await cmdIncline(state.tIncline), 'Sklon');
   }, SEND_DELAY);
 }
 
 // ---------- start / stop ----------
 async function start() {
   if (!(await ensureControl())) return;
-  report(await sendCmd([0x07]), 'Start');
+  report(await cmdStart(), 'Start');
 }
 async function stop() {
   clearTimeout(speedSend); clearTimeout(incSend);
   state.tSpeed = 0; state.lastUserSpeed = Date.now(); renderSide(); jumpTo('speed');
-  if (!state.control) { toast('Zastav pás ovladačem!'); return; }
-  if (!state.hasControl) await ensureControl();
-  const r = await sendCmd([0x08, 0x01]);
+  if (!state.control && !state.fsWrite) { toast('Zastav pás ovladačem!'); return; }
+  if (!state.proto) await ensureControl();
+  const r = await cmdStop();
   if (r !== 1) toast('STOP NEPROŠEL – zastav pás ovladačem!');
+  setTimeout(() => { if (state.speed > 0.2) toast('Pás pořád jede – zastav ho ovladačem!'); }, 3000);
+}
+
+// ---------- protocol switch (in LOG) ----------
+function switchProto() {
+  if (!state.fsWrite) { toast('FitShow kanál nenalezen'); return; }
+  state.proto = state.proto === 'fitshow' ? 'ftms' : 'fitshow';
+  toast('Protokol: ' + state.proto.toUpperCase()); log('Ručně přepnuto na ' + state.proto);
 }
 
 // ---------- press & hold buttons ----------
@@ -454,8 +511,9 @@ $('btnStart').onclick = start;
 $('btnStop').onclick = stop;
 $('btnConnect').onclick = () => connect(false);
 $('btnConnectAll').onclick = () => connect(true);
-$('logBtn').onclick = () => $('log').classList.toggle('show');
-$('log').onclick = () => $('log').classList.remove('show');
+$('logBtn').onclick = () => $('logWrap').classList.toggle('show');
+$('log').onclick = () => $('logWrap').classList.remove('show');
+$('protoBtn').onclick = switchProto;
 
 log(navigator.bluetooth ? 'Bluetooth: ANO' : 'Bluetooth: NE');
 </script>
