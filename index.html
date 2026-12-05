@@ -134,7 +134,7 @@
   <header>
     <div>
       <div class="title">WALKPAD // HUD</div>
-      <div class="sub">&gt;&gt; FTMS_LINK.SYS // MOVE_OR_DIE_</div>
+      <div class="sub">&gt;&gt; FTMS_LINK.SYS // MOVE_OR_DIE_ v4</div>
     </div>
     <div class="link" id="link">LINK: <b>OFFLINE</b></div>
   </header>
@@ -371,12 +371,20 @@ function sendCmd(bytes) {
 }
 async function ensureControl() {
   if (state.hasControl) return true;
-  const r = await sendCmd([0x00]);
-  state.hasControl = (r === 1);
-  if (!state.hasControl) toast('Pás nepovolil ovládání (' + (RES[r] || r) + ')');
-  return state.hasControl;
+  let r = await sendCmd([0x00]);                 // Request Control
+  log('Request Control: ' + (RES[r] || r));
+  if (r !== 1) {                                  // some pads need a Reset first
+    const rr = await sendCmd([0x01]);
+    log('Reset: ' + (RES[rr] || rr));
+    r = await sendCmd([0x00]);
+    log('Request Control #2: ' + (RES[r] || r));
+  }
+  // Many walking pads reject or ignore Request Control but still obey commands → try anyway.
+  state.hasControl = true;
+  if (r !== 1) log('Pokračuji bez povolení – zkouším příkazy přímo');
+  return true;
 }
-function report(r, what) { if (r !== 1) toast(what + ': ' + (RES[r] || 'bez odpovědi')); if (r === 5) state.hasControl = false; }
+function report(r, what) { log(what + ': ' + (RES[r] || r)); if (r !== 1) toast(what + ': ' + (RES[r] || 'bez odpovědi') + ' (kód ' + r + ')'); }
 
 // ---------- speed ----------
 let speedSend;
