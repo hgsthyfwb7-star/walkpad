@@ -27,7 +27,7 @@
 </style>
 </head>
 <body>
-<h1>Walking pad – test připojení</h1>
+<h1>Walking pad – test připojení <span style="font-size:13px;color:#8b93a1">v2</span></h1>
 
 <div class="card">
   <div id="status">Nepřipojeno. Zapni pás a zavři původní aplikaci.</div>
@@ -66,7 +66,7 @@
 
 <script>
 // ---- FTMS UUIDs (Bluetooth SIG standard) ----
-const FTMS_SERVICE   = 0x1826;
+const FTMS_SERVICE   = '00001826-0000-1000-8000-00805f9b34fb'; // plná podoba UUID – Bluefy nemá rád čísla
 const CH_FEATURE     = 0x2ACC; // Fitness Machine Feature
 const CH_TREADMILL   = 0x2ACD; // Treadmill Data
 const CH_SPEED_RANGE = 0x2AD4; // Supported Speed Range
@@ -88,6 +88,13 @@ const found = {};
 function log(msg) {
   const t = new Date().toLocaleTimeString('cs-CZ');
   $('log').textContent = `[${t}] ${msg}\n` + $('log').textContent;
+}
+function errText(err) {
+  if (err == null) return 'prázdná chyba';
+  if (typeof err === 'string') return err;
+  const parts = [err.name, err.message, err.code, err.reason].filter(x => x !== undefined && x !== '');
+  if (parts.length) return parts.join(' | ');
+  try { return JSON.stringify(err) + ' / ' + String(err); } catch { return String(err); }
 }
 function setStatus(msg, cls) {
   $('status').textContent = msg;
@@ -187,7 +194,14 @@ async function connect(acceptAll) {
     return;
   }
   try {
+    if (navigator.bluetooth.getAvailability) {
+      try {
+        const av = await navigator.bluetooth.getAvailability();
+        log('Bluetooth dostupný: ' + (av ? 'ANO' : 'NE – zapni Bluetooth a povol ho pro Bluefy v Nastavení'));
+      } catch (e) { log('getAvailability: ' + errText(e)); }
+    }
     setStatus('Vyber pás v seznamu…');
+    log('Otevírám výběr zařízení (' + (acceptAll ? 'všechna' : 'jen FTMS') + ')…');
     const opts = acceptAll
       ? { acceptAllDevices: true, optionalServices: [FTMS_SERVICE] }
       : { filters: [{ services: [FTMS_SERVICE] }], optionalServices: [FTMS_SERVICE] };
@@ -226,7 +240,7 @@ async function connect(acceptAll) {
     // Features
     const fc = has(CH_FEATURE);
     if (fc) {
-      try { const v = await fc.readValue(); log('Feature: ' + hex(v)); } catch (err) { log('Feature nejde přečíst: ' + err.message); }
+      try { const v = await fc.readValue(); log('Feature: ' + hex(v)); } catch (err) { log('Feature nejde přečíst: ' + errText(err)); }
     }
     // Speed range
     const sr = has(CH_SPEED_RANGE);
@@ -265,8 +279,8 @@ async function connect(acceptAll) {
     $('btnDisconnect').disabled = false;
     setStatus('Připojeno: ' + (device.name || 'pás') + '. Rozjeď pás jeho ovladačem a sleduj čísla.', 'ok');
   } catch (err) {
-    log('Chyba: ' + err.name + ' – ' + err.message);
-    if (err.name === 'NotFoundError') setStatus('Nic nevybráno. Zkus tlačítko „ukázat všechna zařízení“.', 'warn');
+    log('Chyba: ' + errText(err));
+    if (err && err.name === 'NotFoundError') setStatus('Nic nevybráno. Zkus tlačítko „ukázat všechna zařízení“.', 'warn');
     else setStatus('Nepodařilo se připojit. Pošli mi screenshot logu.', 'bad');
     renderChecks();
   }
