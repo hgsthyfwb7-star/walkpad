@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Walking pad – test</title>
+<style>
+  :root { --bg:#0f1115; --card:#1a1d24; --text:#f2f3f5; --muted:#8b93a1; --ok:#3ecf8e; --warn:#f5a524; --bad:#f04848; --accent:#4c8dff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:-apple-system, system-ui, sans-serif; background:var(--bg); color:var(--text); padding:16px; padding-bottom:40px; }
+  h1 { font-size:22px; margin:4px 0 12px; }
+  h2 { font-size:16px; margin:0 0 10px; color:var(--muted); font-weight:600; }
+  .card { background:var(--card); border-radius:14px; padding:14px; margin-bottom:12px; }
+  button { width:100%; font-size:18px; font-weight:600; padding:14px; border:0; border-radius:12px; margin-bottom:8px; background:var(--accent); color:white; }
+  button.secondary { background:#2a2f3a; }
+  button:disabled { opacity:.4; }
+  #status { font-size:16px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .metric { background:#11141a; border-radius:10px; padding:10px; }
+  .metric .label { font-size:13px; color:var(--muted); }
+  .metric .value { font-size:30px; font-weight:700; }
+  .metric .unit { font-size:14px; color:var(--muted); margin-left:4px; }
+  ul.checks { list-style:none; padding:0; margin:0; font-size:16px; }
+  ul.checks li { padding:6px 0; border-bottom:1px solid #262a33; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  #log { font-family:ui-monospace, Menlo, monospace; font-size:12px; white-space:pre-wrap; word-break:break-all; max-height:260px; overflow:auto; background:#0b0d11; padding:10px; border-radius:10px; user-select:text; -webkit-user-select:text; }
+</style>
+</head>
+<body>
+<h1>Walking pad – test připojení</h1>
+
+<div class="card">
+  <div id="status">Nepřipojeno. Zapni pás a zavři původní aplikaci.</div>
+</div>
+
+<div class="card">
+  <button id="btnConnect">Připojit pás</button>
+  <button id="btnConnectAll" class="secondary">Pás nevidím → ukázat všechna zařízení</button>
+  <button id="btnControl" class="secondary" disabled>Test ovládání (pás se NEROZJEDE)</button>
+  <button id="btnDisconnect" class="secondary" disabled>Odpojit</button>
+</div>
+
+<div class="card">
+  <h2>Živá data</h2>
+  <div class="grid">
+    <div class="metric"><div class="label">Rychlost</div><div><span class="value" id="mSpeed">–</span><span class="unit">km/h</span></div></div>
+    <div class="metric"><div class="label">Čas</div><div><span class="value" id="mTime">–</span></div></div>
+    <div class="metric"><div class="label">Vzdálenost</div><div><span class="value" id="mDist">–</span><span class="unit">km</span></div></div>
+    <div class="metric"><div class="label">Kalorie</div><div><span class="value" id="mKcal">–</span><span class="unit">kcal</span></div></div>
+  </div>
+  <div style="margin-top:8px;color:var(--muted);font-size:13px" id="mExtra"></div>
+</div>
+
+<div class="card">
+  <h2>Výsledek testu</h2>
+  <ul class="checks" id="checks">
+    <li>Zatím nic. Klikni na „Připojit pás“.</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h2>Technický log (pošli mi screenshot)</h2>
+  <button id="btnCopy" class="secondary">Kopírovat log</button>
+  <div id="log"></div>
+</div>
+
+<script>
+// ---- FTMS UUIDs (Bluetooth SIG standard) ----
+const FTMS_SERVICE   = 0x1826;
+const CH_FEATURE     = 0x2ACC; // Fitness Machine Feature
+const CH_TREADMILL   = 0x2ACD; // Treadmill Data
+const CH_SPEED_RANGE = 0x2AD4; // Supported Speed Range
+const CH_CONTROL     = 0x2AD9; // Fitness Machine Control Point
+const CH_STATUS      = 0x2ADA; // Fitness Machine Status
+const CH_TRAINING    = 0x2AD3; // Training Status
+
+const NAMES = {
+  0x2ACC:'Feature', 0x2ACD:'Treadmill Data', 0x2AD4:'Speed Range',
+  0x2AD9:'Control Point', 0x2ADA:'Machine Status', 0x2AD3:'Training Status',
+  0x2AD5:'Inclination Range', 0x2AD6:'Resistance Range', 0x2AD8:'Power Range',
+  0x2AD2:'Indoor Bike Data', 0x2ACE:'Cross Trainer Data'
+};
+
+const $ = id => document.getElementById(id);
+let device = null, server = null, controlChar = null;
+const found = {};
+
+function log(msg) {
+  const t = new Date().toLocaleTimeString('cs-CZ');
+  $('log').textContent = `[${t}] ${msg}\n` + $('log').textContent;
+}
+function setStatus(msg, cls) {
+  $('status').textContent = msg;
+  $('status').className = cls || '';
+}
+function hex(dv) {
+  const a = [];
+  for (let i = 0; i < dv.byteLength; i++) a.push(dv.getUint8(i).toString(16).padStart(2,'0'));
+  return a.join(' ');
+}
+function uuidShort(uuid) {
+  const m = /^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/i.exec(uuid);
+  return m ? parseInt(m[1], 16) : null;
+}
+function fmtTime(s) {
+  const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), sec = s%60;
+  return (h ? h + ':' : '') + String(m).padStart(h ? 2 : 1,'0') + ':' + String(sec).padStart(2,'0');
+}
+
+function renderChecks() {
+  const items = [];
+  const row = (ok, text, warn) => items.push(`<li class="${ok ? 'ok' : (warn ? 'warn' : 'bad')}">${ok ? '✅' : (warn ? '⚠️' : '❌')} ${text}</li>`);
+  row(!!found.connected, 'Připojení k pásu');
+  row(!!found.ftms, 'Pás podporuje FTMS (služba 1826)');
+  row(!!found.treadmill, 'Posílá data o chůzi (2ACD)');
+  row(!!found.dataReceived, 'Data opravdu chodí', !found.dataReceived && found.treadmill);
+  row(!!found.control, 'Má ovládací kanál (2AD9)');
+  if (found.controlTest === true)  row(true, 'Pás povolil ovládání z aplikace');
+  if (found.controlTest === false) row(false, 'Pás ovládání odmítl');
+  if (found.speedRange) items.push(`<li>Rozsah rychlosti: ${found.speedRange}</li>`);
+  $('checks').innerHTML = items.join('');
+}
+
+// ---- Treadmill Data parser (FTMS spec) ----
+function parseTreadmill(dv) {
+  let o = 0;
+  const flags = dv.getUint16(o, true); o += 2;
+  const r = {};
+  if (!(flags & 0x0001)) { r.speed = dv.getUint16(o, true) / 100; o += 2; }      // km/h
+  if (flags & 0x0002) { r.avgSpeed = dv.getUint16(o, true) / 100; o += 2; }
+  if (flags & 0x0004) { r.distance = dv.getUint16(o, true) | (dv.getUint8(o+2) << 16); o += 3; } // m
+  if (flags & 0x0008) { r.incline = dv.getInt16(o, true) / 10; o += 2; r.ramp = dv.getInt16(o, true) / 10; o += 2; }
+  if (flags & 0x0010) { r.elevUp = dv.getUint16(o, true) / 10; o += 2; r.elevDown = dv.getUint16(o, true) / 10; o += 2; }
+  if (flags & 0x0020) { r.pace = dv.getUint8(o) / 10; o += 1; }
+  if (flags & 0x0040) { r.avgPace = dv.getUint8(o) / 10; o += 1; }
+  if (flags & 0x0080) { r.kcal = dv.getUint16(o, true); o += 2; r.kcalHour = dv.getUint16(o, true); o += 2; r.kcalMin = dv.getUint8(o); o += 1; }
+  if (flags & 0x0100) { r.hr = dv.getUint8(o); o += 1; }
+  if (flags & 0x0200) { r.met = dv.getUint8(o) / 10; o += 1; }
+  if (flags & 0x0400) { r.elapsed = dv.getUint16(o, true); o += 2; }
+  if (flags & 0x0800) { r.remaining = dv.getUint16(o, true); o += 2; }
+  if (flags & 0x1000) { r.force = dv.getInt16(o, true); o += 2; r.power = dv.getInt16(o, true); o += 2; }
+  r.flags = flags;
+  return r;
+}
+
+function onTreadmill(e) {
+  const dv = e.target.value;
+  let r;
+  try { r = parseTreadmill(dv); } catch (err) { log('Chyba čtení dat: ' + err.message + ' | ' + hex(dv)); return; }
+  if (!found.dataReceived) { found.dataReceived = true; renderChecks(); log('První data: ' + hex(dv)); }
+  if (r.speed !== undefined)    $('mSpeed').textContent = r.speed.toFixed(1);
+  if (r.elapsed !== undefined)  $('mTime').textContent = fmtTime(r.elapsed);
+  if (r.distance !== undefined) $('mDist').textContent = (r.distance / 1000).toFixed(2);
+  if (r.kcal !== undefined && r.kcal !== 0xFFFF) $('mKcal').textContent = r.kcal;
+  const extra = [];
+  if (r.incline !== undefined) extra.push('sklon ' + r.incline + ' %');
+  if (r.hr) extra.push('tep ' + r.hr);
+  extra.push('flags 0x' + r.flags.toString(16));
+  $('mExtra').textContent = extra.join(' · ');
+}
+
+const STATUS_CODES = {
+  0x01:'Reset', 0x02:'Zastaveno/pauza', 0x03:'Zastaveno (bezpečnostní klíč)', 0x04:'Spuštěno',
+  0x05:'Změna rychlosti', 0x06:'Změna sklonu', 0x12:'Ovládání převzato jinou aplikací', 0xFF:'Ovládání ztraceno'
+};
+function onStatus(e) {
+  const dv = e.target.value;
+  const code = dv.getUint8(0);
+  log('Stav pásu: ' + (STATUS_CODES[code] || 'kód 0x' + code.toString(16)) + ' | ' + hex(dv));
+}
+
+const RESULT = { 1:'OK', 2:'nepodporováno', 3:'špatný parametr', 4:'selhalo', 5:'ovládání nepovoleno' };
+function onControl(e) {
+  const dv = e.target.value;
+  log('Odpověď ovládání: ' + hex(dv));
+  if (dv.getUint8(0) === 0x80) {
+    const req = dv.getUint8(1), res = dv.getUint8(2);
+    log(`→ příkaz 0x${req.toString(16)}: ${RESULT[res] || res}`);
+    if (req === 0x00) { found.controlTest = (res === 1); renderChecks(); }
+  }
+}
+
+async function connect(acceptAll) {
+  if (!navigator.bluetooth) {
+    setStatus('Tento prohlížeč neumí Bluetooth. Otevři stránku v aplikaci Bluefy.', 'bad');
+    log('navigator.bluetooth chybí');
+    return;
+  }
+  try {
+    setStatus('Vyber pás v seznamu…');
+    const opts = acceptAll
+      ? { acceptAllDevices: true, optionalServices: [FTMS_SERVICE] }
+      : { filters: [{ services: [FTMS_SERVICE] }], optionalServices: [FTMS_SERVICE] };
+    device = await navigator.bluetooth.requestDevice(opts);
+    log('Vybráno zařízení: ' + (device.name || '(bez jména)'));
+    device.addEventListener('gattserverdisconnected', () => {
+      setStatus('Pás se odpojil.', 'warn'); log('Odpojeno');
+      $('btnControl').disabled = true; $('btnDisconnect').disabled = true;
+    });
+
+    setStatus('Připojuji…');
+    server = await device.gatt.connect();
+    found.connected = true; renderChecks();
+    log('GATT připojeno');
+
+    let service;
+    try {
+      service = await server.getPrimaryService(FTMS_SERVICE);
+      found.ftms = true;
+    } catch (err) {
+      found.ftms = false; renderChecks();
+      setStatus('Pás nemá službu FTMS. Pošli mi log.', 'bad');
+      log('FTMS služba nenalezena: ' + err.message);
+      return;
+    }
+
+    const chars = await service.getCharacteristics();
+    for (const c of chars) {
+      const s = uuidShort(c.uuid);
+      const p = c.properties;
+      const props = ['read','write','writeWithoutResponse','notify','indicate'].filter(k => p[k]).join(',');
+      log(`Kanál ${s ? s.toString(16).toUpperCase() : c.uuid} (${NAMES[s] || '?'}) [${props}]`);
+    }
+    const has = id => chars.find(c => uuidShort(c.uuid) === id);
+
+    // Features
+    const fc = has(CH_FEATURE);
+    if (fc) {
+      try { const v = await fc.readValue(); log('Feature: ' + hex(v)); } catch (err) { log('Feature nejde přečíst: ' + err.message); }
+    }
+    // Speed range
+    const sr = has(CH_SPEED_RANGE);
+    if (sr) {
+      try {
+        const v = await sr.readValue();
+        const min = v.getUint16(0, true)/100, max = v.getUint16(2, true)/100, inc = v.getUint16(4, true)/100;
+        found.speedRange = `${min}–${max} km/h, krok ${inc}`;
+        log('Rychlost: ' + found.speedRange);
+      } catch (err) { log('Speed range nejde přečíst: ' + err.message); }
+    }
+    // Treadmill data
+    const td = has(CH_TREADMILL);
+    if (td) {
+      found.treadmill = true;
+      td.addEventListener('characteristicvaluechanged', onTreadmill);
+      await td.startNotifications();
+      log('Odběr dat zapnut');
+    }
+    // Status
+    const st = has(CH_STATUS);
+    if (st) {
+      st.addEventListener('characteristicvaluechanged', onStatus);
+      try { await st.startNotifications(); } catch (err) { log('Status: ' + err.message); }
+    }
+    // Control point
+    controlChar = has(CH_CONTROL);
+    if (controlChar) {
+      found.control = true;
+      controlChar.addEventListener('characteristicvaluechanged', onControl);
+      try { await controlChar.startNotifications(); } catch (err) { log('Control indikace: ' + err.message); }
+      $('btnControl').disabled = false;
+    }
+
+    renderChecks();
+    $('btnDisconnect').disabled = false;
+    setStatus('Připojeno: ' + (device.name || 'pás') + '. Rozjeď pás jeho ovladačem a sleduj čísla.', 'ok');
+  } catch (err) {
+    log('Chyba: ' + err.name + ' – ' + err.message);
+    if (err.name === 'NotFoundError') setStatus('Nic nevybráno. Zkus tlačítko „ukázat všechna zařízení“.', 'warn');
+    else setStatus('Nepodařilo se připojit. Pošli mi screenshot logu.', 'bad');
+    renderChecks();
+  }
+}
+
+// Only "Request Control" (opcode 0x00) – does NOT start the belt.
+async function testControl() {
+  if (!controlChar) return;
+  try {
+    log('Posílám žádost o ovládání (0x00)…');
+    await controlChar.writeValue(new Uint8Array([0x00]));
+  } catch (err) {
+    log('Zápis selhal: ' + err.message);
+    found.controlTest = false; renderChecks();
+  }
+}
+
+$('btnConnect').onclick = () => connect(false);
+$('btnConnectAll').onclick = () => connect(true);
+$('btnControl').onclick = testControl;
+$('btnDisconnect').onclick = () => { if (device && device.gatt.connected) device.gatt.disconnect(); };
+$('btnCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('log').textContent); log('Log zkopírován'); }
+  catch { log('Kopírování nejde – udělej screenshot'); }
+};
+
+log(navigator.bluetooth ? 'Bluetooth v prohlížeči: ANO' : 'Bluetooth v prohlížeči: NE (otevři v Bluefy)');
+</script>
+</body>
+</html>
