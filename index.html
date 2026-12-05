@@ -2,312 +2,454 @@
 <html lang="cs">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Walking pad – test</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#07070a">
+<title>WALKPAD // HUD</title>
 <style>
-  :root { --bg:#0f1115; --card:#1a1d24; --text:#f2f3f5; --muted:#8b93a1; --ok:#3ecf8e; --warn:#f5a524; --bad:#f04848; --accent:#4c8dff; }
-  * { box-sizing: border-box; }
-  body { margin:0; font-family:-apple-system, system-ui, sans-serif; background:var(--bg); color:var(--text); padding:16px; padding-bottom:40px; }
-  h1 { font-size:22px; margin:4px 0 12px; }
-  h2 { font-size:16px; margin:0 0 10px; color:var(--muted); font-weight:600; }
-  .card { background:var(--card); border-radius:14px; padding:14px; margin-bottom:12px; }
-  button { width:100%; font-size:18px; font-weight:600; padding:14px; border:0; border-radius:12px; margin-bottom:8px; background:var(--accent); color:white; }
-  button.secondary { background:#2a2f3a; }
-  button:disabled { opacity:.4; }
-  #status { font-size:16px; }
-  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-  .metric { background:#11141a; border-radius:10px; padding:10px; }
-  .metric .label { font-size:13px; color:var(--muted); }
-  .metric .value { font-size:30px; font-weight:700; }
-  .metric .unit { font-size:14px; color:var(--muted); margin-left:4px; }
-  ul.checks { list-style:none; padding:0; margin:0; font-size:16px; }
-  ul.checks li { padding:6px 0; border-bottom:1px solid #262a33; }
-  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
-  #log { font-family:ui-monospace, Menlo, monospace; font-size:12px; white-space:pre-wrap; word-break:break-all; max-height:260px; overflow:auto; background:#0b0d11; padding:10px; border-radius:10px; user-select:text; -webkit-user-select:text; }
+  :root {
+    --bg:#07070a; --panel:#0e0b0d; --line:#3a0d12;
+    --red:#e0152a; --red-hi:#ff3347; --red-dim:#7a0f1a; --red-deep:#4a0910;
+    --text:#f4e9ea; --muted:#8a6a6e;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+    --sans: -apple-system, "SF Pro Display", system-ui, sans-serif;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:var(--sans); overflow:hidden; }
+  body {
+    padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    background:
+      repeating-linear-gradient(0deg, rgba(224,21,42,.035) 0 1px, transparent 1px 4px),
+      radial-gradient(ellipse at 50% 0%, rgba(224,21,42,.18), transparent 60%),
+      var(--bg);
+    user-select:none; -webkit-user-select:none; touch-action:manipulation;
+  }
+
+  /* ---------- frame with corner brackets ---------- */
+  .frame { position:relative; height:100%; display:grid; gap:10px; padding:14px; }
+  .frame::before, .frame::after, .frame > .c3, .frame > .c4 {
+    content:""; position:absolute; width:26px; height:26px; border:2px solid var(--red); pointer-events:none;
+  }
+  .frame::before { top:0; left:0; border-right:0; border-bottom:0; }
+  .frame::after  { bottom:0; right:0; border-left:0; border-top:0; }
+  .frame > .c3   { top:0; right:0; border-left:0; border-bottom:0; }
+  .frame > .c4   { bottom:0; left:0; border-right:0; border-top:0; }
+
+  .binary { position:absolute; right:-2px; top:60px; font:9px/1.35 var(--mono); color:var(--red-dim); opacity:.7; pointer-events:none; white-space:pre; }
+
+  /* ---------- header ---------- */
+  header { grid-area:head; display:flex; align-items:flex-end; justify-content:space-between; gap:10px; border-bottom:1px solid var(--red-dim); padding-bottom:6px; }
+  .title { font-weight:900; font-size:22px; letter-spacing:.5px; position:relative; color:var(--text); text-shadow: 2px 0 var(--red), -2px 0 rgba(255,51,71,.35); }
+  .title::before { content:"≡ "; color:var(--red); text-shadow:none; }
+  .sub { font:10px var(--mono); color:var(--red); letter-spacing:.5px; }
+  .link { font:11px var(--mono); color:var(--muted); text-align:right; white-space:nowrap; }
+  .link b { color:var(--red-hi); }
+  .link.on b { color:#ff6b7a; text-shadow:0 0 8px var(--red); }
+
+  /* ---------- main display ---------- */
+  .display {
+    grid-area:disp; position:relative; border:1px solid var(--red-dim);
+    background: linear-gradient(180deg, rgba(224,21,42,.08), rgba(0,0,0,.2)), var(--panel);
+    display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:0; overflow:hidden;
+  }
+  .display::before { content:"// " attr(data-tag); position:absolute; top:6px; left:10px; font:10px var(--mono); color:var(--red); }
+  .display::after  { content:""; position:absolute; inset:0; background:repeating-linear-gradient(0deg, rgba(0,0,0,.25) 0 1px, transparent 1px 3px); pointer-events:none; }
+  .d-label { font:600 14px var(--mono); color:var(--red-hi); letter-spacing:3px; }
+  .d-value { font-weight:900; font-size:min(26vw, 30vh); line-height:.95; font-variant-numeric:tabular-nums; letter-spacing:-2px;
+             text-shadow: 3px 0 var(--red), -3px 0 rgba(255,51,71,.3), 0 0 30px rgba(224,21,42,.45); }
+  .d-unit { font:700 16px var(--mono); color:var(--muted); letter-spacing:2px; }
+  .d-set { position:absolute; top:6px; right:10px; font:700 11px var(--mono); color:var(--bg); background:var(--red); padding:2px 6px; opacity:0; }
+  .display.manual .d-set { opacity:1; animation:blink .5s steps(2) infinite; }
+  .dots { display:flex; gap:6px; margin-top:8px; }
+  .dots i { width:22px; height:4px; background:var(--red-deep); }
+  .dots i.on { background:var(--red); box-shadow:0 0 8px var(--red); }
+  .glitch { animation:glitch .28s steps(3) 1; }
+  @keyframes glitch { 0%{transform:translate(3px,0);filter:hue-rotate(20deg)} 50%{transform:translate(-3px,1px)} 100%{transform:none} }
+  @keyframes blink { 50% { opacity:.35 } }
+
+  /* ---------- side controls ---------- */
+  .ctrl { border:1px solid var(--red-dim); background:var(--panel); display:flex; flex-direction:column; gap:8px; padding:10px; min-height:0; position:relative; }
+  .ctrl.left  { grid-area:left; }
+  .ctrl.right { grid-area:right; }
+  .ctrl-head { display:flex; justify-content:space-between; align-items:baseline; font:11px var(--mono); color:var(--red); letter-spacing:2px; }
+  .ctrl-val { font-weight:900; font-size:30px; font-variant-numeric:tabular-nums; color:var(--text); }
+  .ctrl-val small { font:12px var(--mono); color:var(--muted); margin-left:3px; }
+  .ctrl-max { font:10px var(--mono); color:var(--muted); }
+  .btn {
+    flex:1; min-height:64px; border:1px solid var(--red); background:linear-gradient(180deg, rgba(224,21,42,.22), rgba(224,21,42,.06));
+    color:var(--text); font-size:34px; font-weight:900; display:flex; align-items:center; justify-content:center;
+    clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+    touch-action:manipulation; cursor:pointer;
+  }
+  .btn:active, .btn.held { background:var(--red); color:var(--bg); box-shadow:0 0 18px var(--red); }
+  .btn:disabled { opacity:.25; }
+  .ctrl.off { opacity:.35; pointer-events:none; }
+  .ctrl.off::after { content:"N/A"; position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font:900 22px var(--mono); color:var(--red); }
+
+  /* ---------- bottom bar ---------- */
+  .bar { grid-area:bar; display:flex; gap:8px; }
+  .bar button { flex:1; min-height:56px; font:900 18px var(--mono); letter-spacing:3px; border:0; color:var(--bg); cursor:pointer;
+    clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px); }
+  #btnStart { background:var(--red-dim); color:var(--text); }
+  #btnStop  { background:var(--red); flex:1.6; box-shadow:0 0 22px rgba(224,21,42,.6); }
+  #btnStop:active { background:var(--red-hi); }
+
+  /* ---------- layouts ---------- */
+  /* portrait */
+  .frame { grid-template-columns:1fr 1fr; grid-template-rows:auto minmax(0,1.15fr) minmax(0,1fr) auto;
+           grid-template-areas:"head head" "disp disp" "left right" "bar bar"; }
+  /* landscape */
+  @media (orientation: landscape) {
+    .frame { grid-template-columns:minmax(0,1fr) minmax(0,2.2fr) minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto;
+             grid-template-areas:"head head head" "left disp right" "left bar right"; }
+    .d-value { font-size:min(16vw, 42vh); }
+    .btn { min-height:48px; }
+    .bar button { min-height:48px; }
+  }
+
+  /* ---------- connect overlay ---------- */
+  #connect { position:fixed; inset:0; z-index:10; background:rgba(7,7,10,.96); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; padding:24px; text-align:center; }
+  #connect.hidden { display:none; }
+  #connect .big { font-weight:900; font-size:32px; text-shadow:3px 0 var(--red), -3px 0 rgba(255,51,71,.35); }
+  #connect p { font:12px var(--mono); color:var(--muted); max-width:320px; line-height:1.5; margin:0; }
+  #connect button { width:min(320px, 90vw); min-height:60px; font:900 18px var(--mono); letter-spacing:3px; border:1px solid var(--red); color:var(--text); background:rgba(224,21,42,.25);
+    clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px); }
+  #connect button.alt { background:transparent; font-size:13px; min-height:44px; letter-spacing:1px; }
+  #connMsg { color:var(--red-hi) !important; }
+
+  /* ---------- toast + debug ---------- */
+  #toast { position:fixed; left:50%; bottom:max(16px, env(safe-area-inset-bottom)); transform:translateX(-50%); background:var(--red); color:var(--bg); font:700 13px var(--mono); padding:8px 14px; opacity:0; transition:opacity .2s; z-index:20; pointer-events:none; max-width:90vw; text-align:center; }
+  #toast.show { opacity:1; }
+  #logBtn { position:fixed; right:max(6px, env(safe-area-inset-right)); bottom:max(6px, env(safe-area-inset-bottom)); font:10px var(--mono); color:var(--red-dim); background:none; border:0; z-index:11; }
+  #log { position:fixed; inset:20% 6% auto 6%; max-height:60%; overflow:auto; background:#000; border:1px solid var(--red); font:11px/1.4 var(--mono); color:#f3c3c8; padding:10px; white-space:pre-wrap; word-break:break-all; z-index:30; display:none; user-select:text; -webkit-user-select:text; }
+  #log.show { display:block; }
 </style>
 </head>
 <body>
-<h1>Walking pad – test připojení <span style="font-size:13px;color:#8b93a1">v2</span></h1>
 
-<div class="card">
-  <div id="status">Nepřipojeno. Zapni pás a zavři původní aplikaci.</div>
-</div>
+<div class="frame">
+  <span class="c3"></span><span class="c4"></span>
+  <div class="binary" id="binary"></div>
 
-<div class="card">
-  <button id="btnConnect">Připojit pás</button>
-  <button id="btnConnectAll" class="secondary">Pás nevidím → ukázat všechna zařízení</button>
-  <button id="btnControl" class="secondary" disabled>Test ovládání (pás se NEROZJEDE)</button>
-  <button id="btnDisconnect" class="secondary" disabled>Odpojit</button>
-</div>
+  <header>
+    <div>
+      <div class="title">WALKPAD // HUD</div>
+      <div class="sub">&gt;&gt; FTMS_LINK.SYS // MOVE_OR_DIE_</div>
+    </div>
+    <div class="link" id="link">LINK: <b>OFFLINE</b></div>
+  </header>
 
-<div class="card">
-  <h2>Živá data</h2>
-  <div class="grid">
-    <div class="metric"><div class="label">Rychlost</div><div><span class="value" id="mSpeed">–</span><span class="unit">km/h</span></div></div>
-    <div class="metric"><div class="label">Čas</div><div><span class="value" id="mTime">–</span></div></div>
-    <div class="metric"><div class="label">Vzdálenost</div><div><span class="value" id="mDist">–</span><span class="unit">km</span></div></div>
-    <div class="metric"><div class="label">Kalorie</div><div><span class="value" id="mKcal">–</span><span class="unit">kcal</span></div></div>
+  <section class="display" id="display" data-tag="DISTANCE">
+    <div class="d-set">SET</div>
+    <div class="d-label" id="dLabel">DISTANCE</div>
+    <div class="d-value" id="dValue">0.00</div>
+    <div class="d-unit" id="dUnit">KM</div>
+    <div class="dots"><i id="dot0" class="on"></i><i id="dot1"></i><i id="dot2"></i></div>
+  </section>
+
+  <section class="ctrl left" id="ctrlSpeed">
+    <div class="ctrl-head"><span>SPEED</span><span class="ctrl-max" id="speedMax">MAX 12</span></div>
+    <div class="ctrl-val"><span id="speedVal">0.0</span><small>KM/H</small></div>
+    <button class="btn" id="speedUp" aria-label="Rychlost nahoru">▲</button>
+    <button class="btn" id="speedDown" aria-label="Rychlost dolů">▼</button>
+  </section>
+
+  <section class="ctrl right" id="ctrlIncline">
+    <div class="ctrl-head"><span>INCLINE</span><span class="ctrl-max" id="incMax">MAX 9</span></div>
+    <div class="ctrl-val"><span id="incVal">0</span><small id="incUnit">%</small></div>
+    <button class="btn" id="incUp" aria-label="Sklon nahoru">▲</button>
+    <button class="btn" id="incDown" aria-label="Sklon dolů">▼</button>
+  </section>
+
+  <div class="bar">
+    <button id="btnStart">START</button>
+    <button id="btnStop">STOP</button>
   </div>
-  <div style="margin-top:8px;color:var(--muted);font-size:13px" id="mExtra"></div>
 </div>
 
-<div class="card">
-  <h2>Výsledek testu</h2>
-  <ul class="checks" id="checks">
-    <li>Zatím nic. Klikni na „Připojit pás“.</li>
-  </ul>
+<div id="connect">
+  <div class="big">WALKPAD // HUD</div>
+  <p>Zapni pás. Původní aplikaci úplně zavři.<br>Pak klepni na CONNECT.</p>
+  <button id="btnConnect">CONNECT</button>
+  <button id="btnConnectAll" class="alt">Pás nevidím → všechna zařízení</button>
+  <p id="connMsg"></p>
 </div>
 
-<div class="card">
-  <h2>Technický log (pošli mi screenshot)</h2>
-  <button id="btnCopy" class="secondary">Kopírovat log</button>
-  <div id="log"></div>
-</div>
+<div id="toast"></div>
+<button id="logBtn">LOG</button>
+<div id="log"></div>
 
 <script>
-// ---- FTMS UUIDs (Bluetooth SIG standard) ----
-const FTMS_SERVICE   = '00001826-0000-1000-8000-00805f9b34fb'; // plná podoba UUID – Bluefy nemá rád čísla
-const CH_FEATURE     = 0x2ACC; // Fitness Machine Feature
-const CH_TREADMILL   = 0x2ACD; // Treadmill Data
-const CH_SPEED_RANGE = 0x2AD4; // Supported Speed Range
-const CH_CONTROL     = 0x2AD9; // Fitness Machine Control Point
-const CH_STATUS      = 0x2ADA; // Fitness Machine Status
-const CH_TRAINING    = 0x2AD3; // Training Status
+// ================= SETTINGS =================
+const MAX_SPEED   = 12;   // km/h – hard cap
+const MAX_INCLINE = 9;    // incline cap
+const SPEED_STEP  = 0.5;  // km/h per tap
+const INC_STEP    = 1;    // per tap
+const CYCLE_MS    = 3000; // how long each value stays on the big display
+const HOLD_MS     = 3000; // how long a manual change stays on the display
+const SEND_DELAY  = 350;  // wait for more taps before sending to the pad
 
-const NAMES = {
-  0x2ACC:'Feature', 0x2ACD:'Treadmill Data', 0x2AD4:'Speed Range',
-  0x2AD9:'Control Point', 0x2ADA:'Machine Status', 0x2AD3:'Training Status',
-  0x2AD5:'Inclination Range', 0x2AD6:'Resistance Range', 0x2AD8:'Power Range',
-  0x2AD2:'Indoor Bike Data', 0x2ACE:'Cross Trainer Data'
-};
+// ================= FTMS =================
+const U = h => '0000' + h + '-0000-1000-8000-00805f9b34fb';
+const FTMS = U('1826');
+const CH = { treadmill:U('2acd'), speedRange:U('2ad4'), incRange:U('2ad5'), control:U('2ad9'), status:U('2ada'), feature:U('2acc') };
 
 const $ = id => document.getElementById(id);
-let device = null, server = null, controlChar = null;
-const found = {};
-
-function log(msg) {
-  const t = new Date().toLocaleTimeString('cs-CZ');
-  $('log').textContent = `[${t}] ${msg}\n` + $('log').textContent;
-}
-function errText(err) {
-  if (err == null) return 'prázdná chyba';
-  if (typeof err === 'string') return err;
-  const parts = [err.name, err.message, err.code, err.reason].filter(x => x !== undefined && x !== '');
-  if (parts.length) return parts.join(' | ');
-  try { return JSON.stringify(err) + ' / ' + String(err); } catch { return String(err); }
-}
-function setStatus(msg, cls) {
-  $('status').textContent = msg;
-  $('status').className = cls || '';
-}
-function hex(dv) {
-  const a = [];
-  for (let i = 0; i < dv.byteLength; i++) a.push(dv.getUint8(i).toString(16).padStart(2,'0'));
-  return a.join(' ');
-}
-function uuidShort(uuid) {
-  const m = /^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/i.exec(uuid);
-  return m ? parseInt(m[1], 16) : null;
-}
-function fmtTime(s) {
-  const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), sec = s%60;
-  return (h ? h + ':' : '') + String(m).padStart(h ? 2 : 1,'0') + ':' + String(sec).padStart(2,'0');
-}
-
-function renderChecks() {
-  const items = [];
-  const row = (ok, text, warn) => items.push(`<li class="${ok ? 'ok' : (warn ? 'warn' : 'bad')}">${ok ? '✅' : (warn ? '⚠️' : '❌')} ${text}</li>`);
-  row(!!found.connected, 'Připojení k pásu');
-  row(!!found.ftms, 'Pás podporuje FTMS (služba 1826)');
-  row(!!found.treadmill, 'Posílá data o chůzi (2ACD)');
-  row(!!found.dataReceived, 'Data opravdu chodí', !found.dataReceived && found.treadmill);
-  row(!!found.control, 'Má ovládací kanál (2AD9)');
-  if (found.controlTest === true)  row(true, 'Pás povolil ovládání z aplikace');
-  if (found.controlTest === false) row(false, 'Pás ovládání odmítl');
-  if (found.speedRange) items.push(`<li>Rozsah rychlosti: ${found.speedRange}</li>`);
-  $('checks').innerHTML = items.join('');
-}
-
-// ---- Treadmill Data parser (FTMS spec) ----
-function parseTreadmill(dv) {
-  let o = 0;
-  const flags = dv.getUint16(o, true); o += 2;
-  const r = {};
-  if (!(flags & 0x0001)) { r.speed = dv.getUint16(o, true) / 100; o += 2; }      // km/h
-  if (flags & 0x0002) { r.avgSpeed = dv.getUint16(o, true) / 100; o += 2; }
-  if (flags & 0x0004) { r.distance = dv.getUint16(o, true) | (dv.getUint8(o+2) << 16); o += 3; } // m
-  if (flags & 0x0008) { r.incline = dv.getInt16(o, true) / 10; o += 2; r.ramp = dv.getInt16(o, true) / 10; o += 2; }
-  if (flags & 0x0010) { r.elevUp = dv.getUint16(o, true) / 10; o += 2; r.elevDown = dv.getUint16(o, true) / 10; o += 2; }
-  if (flags & 0x0020) { r.pace = dv.getUint8(o) / 10; o += 1; }
-  if (flags & 0x0040) { r.avgPace = dv.getUint8(o) / 10; o += 1; }
-  if (flags & 0x0080) { r.kcal = dv.getUint16(o, true); o += 2; r.kcalHour = dv.getUint16(o, true); o += 2; r.kcalMin = dv.getUint8(o); o += 1; }
-  if (flags & 0x0100) { r.hr = dv.getUint8(o); o += 1; }
-  if (flags & 0x0200) { r.met = dv.getUint8(o) / 10; o += 1; }
-  if (flags & 0x0400) { r.elapsed = dv.getUint16(o, true); o += 2; }
-  if (flags & 0x0800) { r.remaining = dv.getUint16(o, true); o += 2; }
-  if (flags & 0x1000) { r.force = dv.getInt16(o, true); o += 2; r.power = dv.getInt16(o, true); o += 2; }
-  r.flags = flags;
-  return r;
-}
-
-function onTreadmill(e) {
-  const dv = e.target.value;
-  let r;
-  try { r = parseTreadmill(dv); } catch (err) { log('Chyba čtení dat: ' + err.message + ' | ' + hex(dv)); return; }
-  if (!found.dataReceived) { found.dataReceived = true; renderChecks(); log('První data: ' + hex(dv)); }
-  if (r.speed !== undefined)    $('mSpeed').textContent = r.speed.toFixed(1);
-  if (r.elapsed !== undefined)  $('mTime').textContent = fmtTime(r.elapsed);
-  if (r.distance !== undefined) $('mDist').textContent = (r.distance / 1000).toFixed(2);
-  if (r.kcal !== undefined && r.kcal !== 0xFFFF) $('mKcal').textContent = r.kcal;
-  const extra = [];
-  if (r.incline !== undefined) extra.push('sklon ' + r.incline + ' %');
-  if (r.hr) extra.push('tep ' + r.hr);
-  extra.push('flags 0x' + r.flags.toString(16));
-  $('mExtra').textContent = extra.join(' · ');
-}
-
-const STATUS_CODES = {
-  0x01:'Reset', 0x02:'Zastaveno/pauza', 0x03:'Zastaveno (bezpečnostní klíč)', 0x04:'Spuštěno',
-  0x05:'Změna rychlosti', 0x06:'Změna sklonu', 0x12:'Ovládání převzato jinou aplikací', 0xFF:'Ovládání ztraceno'
+const state = {
+  device:null, control:null, hasControl:false,
+  speed:0, incline:0, distance:0,           // from the pad
+  tSpeed:0, tIncline:0,                     // targets set by us
+  minSpeed:0.5, maxSpeed:MAX_SPEED, maxInc:MAX_INCLINE, minInc:0,
+  incSupported:true, incRangeFound:false, lastUserSpeed:0, lastUserInc:0,
 };
-function onStatus(e) {
-  const dv = e.target.value;
-  const code = dv.getUint8(0);
-  log('Stav pásu: ' + (STATUS_CODES[code] || 'kód 0x' + code.toString(16)) + ' | ' + hex(dv));
+
+// ---------- log ----------
+function log(m) { const t = new Date().toLocaleTimeString('cs-CZ'); $('log').textContent = `[${t}] ${m}\n` + $('log').textContent; }
+function errText(e) {
+  if (e == null) return 'prázdná chyba';
+  if (typeof e === 'string') return e;
+  const p = [e.name, e.message, e.code].filter(x => x !== undefined && x !== '');
+  return p.length ? p.join(' | ') : String(e);
+}
+function hex(dv) { let s=[]; for (let i=0;i<dv.byteLength;i++) s.push(dv.getUint8(i).toString(16).padStart(2,'0')); return s.join(' '); }
+let toastT;
+function toast(m) { $('toast').textContent = m; $('toast').classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('show'), 2200); }
+
+// ---------- decorative binary column ----------
+(function () { let s=''; for (let i=0;i<40;i++) s += (Math.random()*16|0).toString(2).padStart(4,'0') + '\n'; $('binary').textContent = s; })();
+
+// ================= DISPLAY CYCLE =================
+const MODES = ['distance', 'speed', 'incline'];
+let modeIdx = 0, cycleTimer = null, manualUntil = 0;
+
+function modeData(mode) {
+  const manual = Date.now() < manualUntil;
+  if (mode === 'distance') return { label:'DISTANCE', value:(state.distance/1000).toFixed(2), unit:'KM' };
+  if (mode === 'speed')    return { label:'SPEED', value:(manual ? state.tSpeed : state.speed).toFixed(1), unit:'KM/H' };
+  return { label:'INCLINE', value: state.incSupported ? String(Math.round(manual ? state.tIncline : state.incline)) : '--', unit: $('incUnit').textContent };
+}
+function render(glitch) {
+  const mode = MODES[modeIdx], d = modeData(mode);
+  $('display').dataset.tag = d.label;
+  $('dLabel').textContent = d.label;
+  $('dValue').textContent = d.value;
+  $('dUnit').textContent = d.unit;
+  $('display').classList.toggle('manual', Date.now() < manualUntil);
+  MODES.forEach((_, i) => $('dot'+i).classList.toggle('on', i === modeIdx));
+  if (glitch) { const v = $('dValue'); v.classList.remove('glitch'); void v.offsetWidth; v.classList.add('glitch'); }
+}
+function nextMode() {
+  do { modeIdx = (modeIdx + 1) % MODES.length; } while (MODES[modeIdx] === 'incline' && !state.incSupported);
+  render(true); scheduleCycle(CYCLE_MS);
+}
+function scheduleCycle(ms) { clearTimeout(cycleTimer); cycleTimer = setTimeout(nextMode, ms); }
+function jumpTo(mode) {
+  modeIdx = MODES.indexOf(mode); manualUntil = Date.now() + HOLD_MS;
+  render(true); scheduleCycle(HOLD_MS);
+}
+render(); scheduleCycle(CYCLE_MS);
+
+function renderSide() {
+  const recentS = Date.now() - state.lastUserSpeed < 2500;
+  const recentI = Date.now() - state.lastUserInc < 2500;
+  $('speedVal').textContent = (recentS ? state.tSpeed : state.speed).toFixed(1);
+  $('incVal').textContent = Math.round(recentI ? state.tIncline : state.incline);
 }
 
-const RESULT = { 1:'OK', 2:'nepodporováno', 3:'špatný parametr', 4:'selhalo', 5:'ovládání nepovoleno' };
-function onControl(e) {
-  const dv = e.target.value;
-  log('Odpověď ovládání: ' + hex(dv));
-  if (dv.getUint8(0) === 0x80) {
-    const req = dv.getUint8(1), res = dv.getUint8(2);
-    log(`→ příkaz 0x${req.toString(16)}: ${RESULT[res] || res}`);
-    if (req === 0x00) { found.controlTest = (res === 1); renderChecks(); }
-  }
-}
-
-async function connect(acceptAll) {
-  if (!navigator.bluetooth) {
-    setStatus('Tento prohlížeč neumí Bluetooth. Otevři stránku v aplikaci Bluefy.', 'bad');
-    log('navigator.bluetooth chybí');
-    return;
-  }
+// ================= BLUETOOTH =================
+async function connect(all) {
+  if (!navigator.bluetooth) { $('connMsg').textContent = 'Prohlížeč neumí Bluetooth – otevři v Bluefy.'; return; }
+  $('connMsg').textContent = 'Hledám pás…';
   try {
-    if (navigator.bluetooth.getAvailability) {
-      try {
-        const av = await navigator.bluetooth.getAvailability();
-        log('Bluetooth dostupný: ' + (av ? 'ANO' : 'NE – zapni Bluetooth a povol ho pro Bluefy v Nastavení'));
-      } catch (e) { log('getAvailability: ' + errText(e)); }
-    }
-    setStatus('Vyber pás v seznamu…');
-    log('Otevírám výběr zařízení (' + (acceptAll ? 'všechna' : 'jen FTMS') + ')…');
-    const opts = acceptAll
-      ? { acceptAllDevices: true, optionalServices: [FTMS_SERVICE] }
-      : { filters: [{ services: [FTMS_SERVICE] }], optionalServices: [FTMS_SERVICE] };
-    device = await navigator.bluetooth.requestDevice(opts);
-    log('Vybráno zařízení: ' + (device.name || '(bez jména)'));
-    device.addEventListener('gattserverdisconnected', () => {
-      setStatus('Pás se odpojil.', 'warn'); log('Odpojeno');
-      $('btnControl').disabled = true; $('btnDisconnect').disabled = true;
-    });
+    const opts = all ? { acceptAllDevices:true, optionalServices:[FTMS] } : { filters:[{ services:[FTMS] }], optionalServices:[FTMS] };
+    state.device = await navigator.bluetooth.requestDevice(opts);
+    state.device.addEventListener('gattserverdisconnected', onDisconnect);
+    $('connMsg').textContent = 'Připojuji…';
+    const server = await state.device.gatt.connect();
+    const svc = await server.getPrimaryService(FTMS);
+    const chars = await svc.getCharacteristics();
+    const get = u => chars.find(c => c.uuid.toLowerCase() === u);
+    log('Zařízení: ' + (state.device.name || '?') + ', kanálů: ' + chars.length);
 
-    setStatus('Připojuji…');
-    server = await device.gatt.connect();
-    found.connected = true; renderChecks();
-    log('GATT připojeno');
+    // speed range
+    const sr = get(CH.speedRange);
+    if (sr) try {
+      const v = await sr.readValue();
+      state.minSpeed = v.getUint16(0, true) / 100;
+      state.maxSpeed = Math.min(MAX_SPEED, v.getUint16(2, true) / 100);
+      log(`Rychlost ${state.minSpeed}–${v.getUint16(2,true)/100} km/h`);
+    } catch (e) { log('speedRange: ' + errText(e)); }
+    $('speedMax').textContent = 'MAX ' + state.maxSpeed;
 
-    let service;
-    try {
-      service = await server.getPrimaryService(FTMS_SERVICE);
-      found.ftms = true;
-    } catch (err) {
-      found.ftms = false; renderChecks();
-      setStatus('Pás nemá službu FTMS. Pošli mi log.', 'bad');
-      log('FTMS služba nenalezena: ' + err.message);
-      return;
-    }
+    // incline range
+    const ir = get(CH.incRange);
+    if (ir) try {
+      const v = await ir.readValue();
+      state.minInc = Math.max(0, v.getInt16(0, true) / 10);
+      state.maxInc = Math.min(MAX_INCLINE, v.getInt16(2, true) / 10);
+      state.incRangeFound = true;
+      log(`Sklon ${v.getInt16(0,true)/10}–${v.getInt16(2,true)/10} %`);
+    } catch (e) { log('incRange: ' + errText(e)); }
+    else { log('Pás nehlásí rozsah sklonu'); }
+    $('incMax').textContent = 'MAX ' + state.maxInc;
 
-    const chars = await service.getCharacteristics();
-    for (const c of chars) {
-      const s = uuidShort(c.uuid);
-      const p = c.properties;
-      const props = ['read','write','writeWithoutResponse','notify','indicate'].filter(k => p[k]).join(',');
-      log(`Kanál ${s ? s.toString(16).toUpperCase() : c.uuid} (${NAMES[s] || '?'}) [${props}]`);
-    }
-    const has = id => chars.find(c => uuidShort(c.uuid) === id);
+    // treadmill data
+    const td = get(CH.treadmill);
+    if (td) { td.addEventListener('characteristicvaluechanged', onData); await td.startNotifications(); }
+    else log('Chybí Treadmill Data (2ACD)');
 
-    // Features
-    const fc = has(CH_FEATURE);
-    if (fc) {
-      try { const v = await fc.readValue(); log('Feature: ' + hex(v)); } catch (err) { log('Feature nejde přečíst: ' + errText(err)); }
-    }
-    // Speed range
-    const sr = has(CH_SPEED_RANGE);
-    if (sr) {
-      try {
-        const v = await sr.readValue();
-        const min = v.getUint16(0, true)/100, max = v.getUint16(2, true)/100, inc = v.getUint16(4, true)/100;
-        found.speedRange = `${min}–${max} km/h, krok ${inc}`;
-        log('Rychlost: ' + found.speedRange);
-      } catch (err) { log('Speed range nejde přečíst: ' + err.message); }
-    }
-    // Treadmill data
-    const td = has(CH_TREADMILL);
-    if (td) {
-      found.treadmill = true;
-      td.addEventListener('characteristicvaluechanged', onTreadmill);
-      await td.startNotifications();
-      log('Odběr dat zapnut');
-    }
-    // Status
-    const st = has(CH_STATUS);
-    if (st) {
-      st.addEventListener('characteristicvaluechanged', onStatus);
-      try { await st.startNotifications(); } catch (err) { log('Status: ' + err.message); }
-    }
-    // Control point
-    controlChar = has(CH_CONTROL);
-    if (controlChar) {
-      found.control = true;
-      controlChar.addEventListener('characteristicvaluechanged', onControl);
-      try { await controlChar.startNotifications(); } catch (err) { log('Control indikace: ' + err.message); }
-      $('btnControl').disabled = false;
+    // status
+    const st = get(CH.status);
+    if (st) { st.addEventListener('characteristicvaluechanged', e => log('Status: ' + hex(e.target.value))); try { await st.startNotifications(); } catch (e) {} }
+
+    // control
+    state.control = get(CH.control);
+    if (state.control) {
+      state.control.addEventListener('characteristicvaluechanged', onControlResp);
+      await state.control.startNotifications();
+      await ensureControl();
+    } else {
+      toast('Pás nejde ovládat – jen zobrazení');
+      ['ctrlSpeed','ctrlIncline'].forEach(id => $(id).classList.add('off'));
     }
 
-    renderChecks();
-    $('btnDisconnect').disabled = false;
-    setStatus('Připojeno: ' + (device.name || 'pás') + '. Rozjeď pás jeho ovladačem a sleduj čísla.', 'ok');
-  } catch (err) {
-    log('Chyba: ' + errText(err));
-    if (err && err.name === 'NotFoundError') setStatus('Nic nevybráno. Zkus tlačítko „ukázat všechna zařízení“.', 'warn');
-    else setStatus('Nepodařilo se připojit. Pošli mi screenshot logu.', 'bad');
-    renderChecks();
+    $('connect').classList.add('hidden');
+    $('link').classList.add('on'); $('link').innerHTML = 'LINK: <b>ONLINE</b><br>' + (state.device.name || 'PAD');
+    try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (e) {}
+  } catch (e) {
+    log('Chyba připojení: ' + errText(e));
+    $('connMsg').textContent = (e && e.name === 'NotFoundError') ? 'Nic nevybráno – zkus „všechna zařízení“.' : 'Nepovedlo se: ' + errText(e);
   }
 }
 
-// Only "Request Control" (opcode 0x00) – does NOT start the belt.
-async function testControl() {
-  if (!controlChar) return;
+function onDisconnect() {
+  log('Odpojeno');
+  state.hasControl = false;
+  $('link').classList.remove('on'); $('link').innerHTML = 'LINK: <b>OFFLINE</b>';
+  $('connMsg').textContent = 'Pás se odpojil. Připoj znovu.';
+  $('connect').classList.remove('hidden');
+}
+
+// Treadmill Data parser (FTMS)
+let firstInc = true;
+function onData(e) {
+  const dv = e.target.value; let o = 0;
+  const f = dv.getUint16(o, true); o += 2;
   try {
-    log('Posílám žádost o ovládání (0x00)…');
-    await controlChar.writeValue(new Uint8Array([0x00]));
-  } catch (err) {
-    log('Zápis selhal: ' + err.message);
-    found.controlTest = false; renderChecks();
+    if (!(f & 0x0001)) { state.speed = dv.getUint16(o, true) / 100; o += 2; }
+    if (f & 0x0002) o += 2;
+    if (f & 0x0004) { state.distance = dv.getUint16(o, true) | (dv.getUint8(o+2) << 16); o += 3; }
+    if (f & 0x0008) { state.incline = dv.getInt16(o, true) / 10; o += 4; firstInc = false; }
+    else if (firstInc) { firstInc = false; if (!state.incRangeFound) markNoIncline(); }
+  } catch (err) { log('Data: ' + hex(dv)); }
+  // keep targets in sync with the pad when the user isn't tapping (e.g. remote control)
+  if (Date.now() - state.lastUserSpeed > 2500) state.tSpeed = state.speed;
+  if (Date.now() - state.lastUserInc > 2500) state.tIncline = state.incline;
+  renderSide();
+  if (Date.now() >= manualUntil) render(false);
+}
+function markNoIncline() { state.incSupported = false; $('ctrlIncline').classList.add('off'); log('Pás neposílá sklon'); }
+
+// ---------- control point: one command at a time ----------
+let queue = Promise.resolve(), pending = null;
+const RES = { 1:'OK', 2:'nepodporováno', 3:'špatná hodnota', 4:'selhalo', 5:'ovládání nepovoleno' };
+function onControlResp(e) {
+  const dv = e.target.value; log('CP ← ' + hex(dv));
+  if (dv.getUint8(0) === 0x80 && pending && dv.getUint8(1) === pending.op) {
+    clearTimeout(pending.t); const r = dv.getUint8(2); const p = pending; pending = null; p.res(r);
   }
 }
+function sendCmd(bytes) {
+  queue = queue.then(() => new Promise(async res => {
+    if (!state.control) return res(-3);
+    pending = { op:bytes[0], res };
+    pending.t = setTimeout(() => { pending = null; res(-1); }, 2500);
+    try { log('CP → ' + bytes.map(b => b.toString(16).padStart(2,'0')).join(' ')); await state.control.writeValue(new Uint8Array(bytes)); }
+    catch (err) { clearTimeout(pending && pending.t); pending = null; log('Zápis: ' + errText(err)); res(-2); }
+  }));
+  return queue;
+}
+async function ensureControl() {
+  if (state.hasControl) return true;
+  const r = await sendCmd([0x00]);
+  state.hasControl = (r === 1);
+  if (!state.hasControl) toast('Pás nepovolil ovládání (' + (RES[r] || r) + ')');
+  return state.hasControl;
+}
+function report(r, what) { if (r !== 1) toast(what + ': ' + (RES[r] || 'bez odpovědi')); if (r === 5) state.hasControl = false; }
 
+// ---------- speed ----------
+let speedSend;
+function changeSpeed(dir) {
+  let v = Math.round((state.tSpeed + dir * SPEED_STEP) * 10) / 10;
+  if (dir > 0 && v < state.minSpeed) v = state.minSpeed;
+  if (v > state.maxSpeed) { v = state.maxSpeed; toast('MAX ' + state.maxSpeed + ' KM/H'); }
+  if (v < state.minSpeed) v = 0;
+  state.tSpeed = v; state.lastUserSpeed = Date.now();
+  renderSide(); jumpTo('speed');
+  clearTimeout(speedSend);
+  speedSend = setTimeout(async () => {
+    if (!(await ensureControl())) return;
+    const target = state.tSpeed;
+    if (target === 0) { report(await sendCmd([0x08, 0x01]), 'Stop'); return; }
+    if (state.speed < 0.1) report(await sendCmd([0x07]), 'Start');
+    const raw = Math.round(target * 100);
+    report(await sendCmd([0x02, raw & 0xff, (raw >> 8) & 0xff]), 'Rychlost');
+  }, SEND_DELAY);
+}
+
+// ---------- incline ----------
+let incSend;
+function changeIncline(dir) {
+  let v = Math.round(state.tIncline) + dir * INC_STEP;
+  if (v > state.maxInc) { v = state.maxInc; toast('MAX INCLINE ' + state.maxInc); }
+  if (v < state.minInc) v = state.minInc;
+  state.tIncline = v; state.lastUserInc = Date.now();
+  renderSide(); jumpTo('incline');
+  clearTimeout(incSend);
+  incSend = setTimeout(async () => {
+    if (!(await ensureControl())) return;
+    const raw = Math.round(state.tIncline * 10) & 0xffff;
+    report(await sendCmd([0x03, raw & 0xff, (raw >> 8) & 0xff]), 'Sklon');
+  }, SEND_DELAY);
+}
+
+// ---------- start / stop ----------
+async function start() {
+  if (!(await ensureControl())) return;
+  report(await sendCmd([0x07]), 'Start');
+}
+async function stop() {
+  clearTimeout(speedSend); clearTimeout(incSend);
+  state.tSpeed = 0; state.lastUserSpeed = Date.now(); renderSide(); jumpTo('speed');
+  if (!state.control) { toast('Zastav pás ovladačem!'); return; }
+  if (!state.hasControl) await ensureControl();
+  const r = await sendCmd([0x08, 0x01]);
+  if (r !== 1) toast('STOP NEPROŠEL – zastav pás ovladačem!');
+}
+
+// ---------- press & hold buttons ----------
+function holdable(el, fn) {
+  let rep, delay;
+  const end = () => { clearTimeout(delay); clearInterval(rep); el.classList.remove('held'); };
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault(); el.classList.add('held'); fn();
+    delay = setTimeout(() => { rep = setInterval(fn, 220); }, 450);
+  });
+  ['pointerup','pointerleave','pointercancel'].forEach(ev => el.addEventListener(ev, end));
+}
+holdable($('speedUp'),   () => changeSpeed(+1));
+holdable($('speedDown'), () => changeSpeed(-1));
+holdable($('incUp'),     () => changeIncline(+1));
+holdable($('incDown'),   () => changeIncline(-1));
+$('btnStart').onclick = start;
+$('btnStop').onclick = stop;
 $('btnConnect').onclick = () => connect(false);
 $('btnConnectAll').onclick = () => connect(true);
-$('btnControl').onclick = testControl;
-$('btnDisconnect').onclick = () => { if (device && device.gatt.connected) device.gatt.disconnect(); };
-$('btnCopy').onclick = async () => {
-  try { await navigator.clipboard.writeText($('log').textContent); log('Log zkopírován'); }
-  catch { log('Kopírování nejde – udělej screenshot'); }
-};
+$('logBtn').onclick = () => $('log').classList.toggle('show');
+$('log').onclick = () => $('log').classList.remove('show');
 
-log(navigator.bluetooth ? 'Bluetooth v prohlížeči: ANO' : 'Bluetooth v prohlížeči: NE (otevři v Bluefy)');
+log(navigator.bluetooth ? 'Bluetooth: ANO' : 'Bluetooth: NE');
 </script>
 </body>
 </html>
