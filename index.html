@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#07070a">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <title>WALKPAD // HUD</title>
 <style>
   :root {
@@ -136,7 +137,7 @@
   <header>
     <div>
       <div class="title">WALKPAD // HUD</div>
-      <div class="sub">&gt;&gt; FTMS_LINK.SYS // MOVE_OR_DIE_ v5</div>
+      <div class="sub">&gt;&gt; FTMS_LINK.SYS // MOVE_OR_DIE_ v6</div>
     </div>
     <div class="link" id="link">LINK: <b>OFFLINE</b></div>
   </header>
@@ -193,6 +194,13 @@ const SEND_DELAY  = 350;  // wait for more taps before sending to the pad
 
 // ================= FTMS =================
 const U = h => '0000' + h + '-0000-1000-8000-00805f9b34fb';
+// Bluefy may return UUIDs as "2ACD", "00002ACD" or full form – normalise all of them
+function norm(u) {
+  u = String(u).toLowerCase().replace(/^0x/, '');
+  if (/^[0-9a-f]{4}$/.test(u)) return U(u);
+  if (/^[0-9a-f]{8}$/.test(u)) return u + '-0000-1000-8000-00805f9b34fb';
+  return u;
+}
 const FTMS = U('1826');
 const FS_SVCS = [U('fff0'), U('ffe0')];
 const CH = { treadmill:U('2acd'), speedRange:U('2ad4'), incRange:U('2ad5'), control:U('2ad9'), status:U('2ada'), feature:U('2acc') };
@@ -271,8 +279,9 @@ async function connect(all) {
     const server = await state.device.gatt.connect();
     const svc = await server.getPrimaryService(FTMS);
     const chars = await svc.getCharacteristics();
-    const get = u => chars.find(c => c.uuid.toLowerCase() === u);
+    const get = u => chars.find(c => norm(c.uuid) === u);
     log('Zařízení: ' + (state.device.name || '?') + ', kanálů: ' + chars.length);
+    chars.forEach(c => log('FTMS kanál ' + c.uuid + ' [' + ['read','write','writeWithoutResponse','notify','indicate'].filter(k => c.properties[k]).join(',') + ']'));
 
     // speed range
     const sr = get(CH.speedRange);
@@ -310,9 +319,9 @@ async function connect(all) {
       try {
         const fs = await server.getPrimaryService(su);
         const fc = await fs.getCharacteristics();
-        fc.forEach(c => log('FS kanál ' + c.uuid.slice(4,8) + ' [' + ['read','write','writeWithoutResponse','notify','indicate'].filter(k => c.properties[k]).join(',') + ']'));
-        state.fsWrite  = fc.find(c => /^0000(fff2|ffe1)/.test(c.uuid)) || fc.find(c => c.properties.write || c.properties.writeWithoutResponse);
-        const fsNotify = fc.find(c => /^0000(fff1|ffe4)/.test(c.uuid)) || fc.find(c => c.properties.notify);
+        fc.forEach(c => log('FS kanál ' + c.uuid + ' [' + ['read','write','writeWithoutResponse','notify','indicate'].filter(k => c.properties[k]).join(',') + ']'));
+        state.fsWrite  = fc.find(c => /^0000(fff2|ffe1)/.test(norm(c.uuid))) || fc.find(c => c.properties.write || c.properties.writeWithoutResponse);
+        const fsNotify = fc.find(c => /^0000(fff1|ffe4)/.test(norm(c.uuid))) || fc.find(c => c.properties.notify);
         if (fsNotify) { fsNotify.addEventListener('characteristicvaluechanged', ev => log('FS ← ' + hex(ev.target.value))); try { await fsNotify.startNotifications(); } catch (e) {} }
         if (state.fsWrite) { log('FitShow kanál nalezen (' + su.slice(4,8) + ')'); break; }
       } catch (e) { /* service not present */ }
